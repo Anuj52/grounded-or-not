@@ -4,13 +4,19 @@ Check a support answer against a short English policy. Each claim gets a verdict
 
 ## 1. Quick Start
 
-Use Python 3.10+ from the project directory. The checker runs offline with the standard library.
+From the project directory, run the nine examples with Python 3.10+.
+
+```sh
+python checker.py --demo
+```
+
+The checker runs offline using only the Python standard library. The command prints JSON. In Case 03, for example, the policy supports the shipping price and says nothing about free tracking, so the answer gets `MIXED`.
 
 | Task | Command |
 | --- | --- |
 | Run all tests | `python -m unittest -v` |
-| See all nine cases as JSON | `python checker.py --demo` |
 | Check two UTF-8 files | `python checker.py --reference <file> --answer <file>` |
+| Inspect errors on 18 labelled claims | `python evaluate.py` |
 
 Replace each `<file>` with a path. You can also call `check_grounding(reference, answer)` with two strings. To check coverage, add `--require "A valid receipt is required."` once per required policy sentence, copying its exact text. The separate `missing_required` list leaves the verdict unchanged.
 
@@ -33,6 +39,15 @@ Replace each `<file>` with a path. You can also call `check_grounding(reference,
 **Combine verdicts.** A unanimous answer gets its claims’ verdict. Any combination of different verdicts gives `MIXED`, including `SUPPORTED` plus `CONTRADICTED`. An empty answer yields zero claims and a `null` verdict. With an empty policy, every claim is `UNSUPPORTED`.
 
 ## 3. Example Output
+
+**How often did the checker accept a claim it shouldn't?** I used [18 hand-labelled claims](evaluation.csv) to compare the checker with a baseline that accepts any claim whose best subject overlap reaches 0.65. Both use the same evidence retrieval.
+
+| Method | Correctly accepted among 6 supported claims | Incorrectly accepted among 12 other claims |
+| --- | ---: | ---: |
+| Similarity alone | 6 | 9 |
+| Full checker | 6 | 2 |
+
+The checker gave the correct three-way verdict on **16 of 18 claims**. Run `python evaluate.py` to see the confusion matrix and both mistakes. I selected these cases to probe specific failures, so the results don't estimate accuracy on real customer answers.
 
 The tests check all nine overall verdicts and all 11 claim verdicts in order. This summary comes from `python -m unittest -v` on Python 3.12.16.
 
@@ -173,3 +188,5 @@ Two probes outside the nine examples produced false positives. Both answers shou
 I iterated on the plan with Codex and asked it to commit the expected verdicts before writing the checker. The checker sees only the policy and answer. A test removes the expected labels and verifies identical demo output.
 
 Codex also tested unrelated policies for visitor ID requirements and postage prices. I chose to fix the different-service price bug and document the two language failures above. Adding a rule for “sealed” would leave the next unfamiliar qualifier unresolved.
+
+For the comparison, I kept the checker fixed, committed the 18 labels first, and used Codex to compare decisions with and without the verification rules.
