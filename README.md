@@ -1,0 +1,175 @@
+# Grounded or Not?
+
+Check a support answer against a short English policy. Each claim gets a verdict, the matching policy sentence when available, and a reason.
+
+## 1. Quick Start
+
+Use Python 3.10+ from the project directory. The checker runs offline with the standard library.
+
+| Task | Command |
+| --- | --- |
+| Run all tests | `python -m unittest -v` |
+| See all nine cases as JSON | `python checker.py --demo` |
+| Check two UTF-8 files | `python checker.py --reference <file> --answer <file>` |
+
+Replace each `<file>` with a path. You can also call `check_grounding(reference, answer)` with two strings. To check coverage, add `--require "A valid receipt is required."` once per required policy sentence, copying its exact text. The separate `missing_required` list leaves the verdict unchanged.
+
+## 2. Approach & Design Decisions
+
+**Split conservatively.** Split at sentence boundaries and line breaks. A semicolon or a comma followed by “and”, “but” or “however” splits a compound claim only when each side has at least three words. “A and B” stays intact.
+
+**Find the right sentence.** Rank sentences by Jaccard similarity over normalized subject terms, excluding numbers, currencies and attached units. In Case 07, “Standard shipping costs ₹120” scores **1.0** against standard shipping (₹50) and **0.5** against express shipping (₹120). The matching number cannot steer retrieval.
+
+**Run three checks on the best match.**
+
+| Check | Decision |
+| --- | --- |
+| Quantity and unit | Compare numbers with their currency or unit. Business days and days are distinct. Only flag conflicting prices when subject terms match. An unlisted service with a different price is `UNSUPPORTED`. |
+| Polarity | Check whether the answer reverses a permission or requirement, including “without a receipt” when a receipt is required. |
+| Scope | Treat “unused” as a requirement in the demo policy. Explicitly removing it gives `CONTRADICTED` (Case 08). Silently omitting it gives `UNSUPPORTED` (Case 09). |
+
+**Default to `UNSUPPORTED` when uncertain.** A tie between different sentences or a score below 0.25 gives insufficient evidence. Support requires at least 0.65 similarity, matched quantities, no new claim terms and no omitted known restrictions. These thresholds are heuristics.
+
+**Combine verdicts.** A unanimous answer gets its claims’ verdict. Any combination of different verdicts gives `MIXED`, including `SUPPORTED` plus `CONTRADICTED`. An empty answer yields zero claims and a `null` verdict. With an empty policy, every claim is `UNSUPPORTED`.
+
+## 3. Example Output
+
+The tests check all nine overall verdicts and all 11 claim verdicts in order. This summary comes from `python -m unittest -v` on Python 3.12.16.
+
+```text
+----------------------------------------------------------------------
+Ran 15 tests in 0.004s
+
+OK
+```
+
+These four case objects are copied verbatim from `python checker.py --demo`.
+
+<details>
+<summary>Case 01 · Supported</summary>
+
+```json
+    {
+      "id": "01",
+      "answer": "Standard shipping costs ₹50. A valid receipt is required.",
+      "overall_verdict": "SUPPORTED",
+      "total_claims": 2,
+      "supported": 2,
+      "unsupported": 0,
+      "contradicted": 0,
+      "claims": [
+        {
+          "claim": "Standard shipping costs ₹50.",
+          "verdict": "SUPPORTED",
+          "evidence": "Standard shipping costs ₹50.",
+          "reason": "The claim matches the cited policy."
+        },
+        {
+          "claim": "A valid receipt is required.",
+          "verdict": "SUPPORTED",
+          "evidence": "A valid receipt is required.",
+          "reason": "The claim matches the cited policy."
+        }
+      ]
+    }
+```
+
+</details>
+
+<details>
+<summary>Case 03 · Mixed</summary>
+
+```json
+    {
+      "id": "03",
+      "answer": "Standard shipping costs ₹50, and tracking is free.",
+      "overall_verdict": "MIXED",
+      "total_claims": 2,
+      "supported": 1,
+      "unsupported": 1,
+      "contradicted": 0,
+      "claims": [
+        {
+          "claim": "Standard shipping costs ₹50",
+          "verdict": "SUPPORTED",
+          "evidence": "Standard shipping costs ₹50.",
+          "reason": "The claim matches the cited policy."
+        },
+        {
+          "claim": "tracking is free.",
+          "verdict": "UNSUPPORTED",
+          "evidence": null,
+          "reason": "No relevant policy sentence found."
+        }
+      ]
+    }
+```
+
+</details>
+
+<details>
+<summary>Case 07 · Subject confusion</summary>
+
+```json
+    {
+      "id": "07",
+      "answer": "Standard shipping costs ₹120.",
+      "overall_verdict": "CONTRADICTED",
+      "total_claims": 1,
+      "supported": 0,
+      "unsupported": 0,
+      "contradicted": 1,
+      "claims": [
+        {
+          "claim": "Standard shipping costs ₹120.",
+          "verdict": "CONTRADICTED",
+          "evidence": "Standard shipping costs ₹50.",
+          "reason": "The policy states 50 INR but the claim states 120 INR."
+        }
+      ]
+    }
+```
+
+</details>
+
+<details>
+<summary>Case 05 · Contradiction</summary>
+
+```json
+    {
+      "id": "05",
+      "answer": "International orders are eligible for returns.",
+      "overall_verdict": "CONTRADICTED",
+      "total_claims": 1,
+      "supported": 0,
+      "unsupported": 0,
+      "contradicted": 1,
+      "claims": [
+        {
+          "claim": "International orders are eligible for returns.",
+          "verdict": "CONTRADICTED",
+          "evidence": "International orders are not eligible for returns.",
+          "reason": "The claim affirms what the policy explicitly rules out."
+        }
+      ]
+    }
+```
+
+</details>
+
+## 4. Limitations & What I Would Change Next
+
+Two probes outside the nine examples produced false positives. Both answers should be `UNSUPPORTED` on the evidence given.
+
+| Policy | Answer | Actual result | Why it failed |
+| --- | --- | --- | --- |
+| The customer pays the supplier. | The supplier pays the customer. | `SUPPORTED` | Both statements contain the same words. The bag of words loses who pays whom. |
+| Only sealed boxes qualify. | Only boxes qualify. | `SUPPORTED` | “Only” remains, but “sealed” disappears. The fixed qualifier list misses the change in eligibility. |
+
+**Next change.** Pair a lightweight natural language inference (NLI) model with the existing quantity and negation checks. The model would see the full sentence and claim in order, so it could evaluate roles and conditions in context. I would measure false support on unseen examples of these two failures alongside correct paraphrases.
+
+## 5. How I Used Codex
+
+I iterated on the plan with Codex and asked it to commit the expected verdicts before writing the checker. The checker sees only the policy and answer. A test removes the expected labels and verifies identical demo output.
+
+Codex also tested unrelated policies for visitor ID requirements and postage prices. I chose to fix the different-service price bug and document the two language failures above. Adding a rule for “sealed” would leave the next unfamiliar qualifier unresolved.

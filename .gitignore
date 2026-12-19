@@ -1,6 +1,33 @@
+# Python bytecode and virtual environments
 __pycache__/
 *.py[cod]
 .venv/
+venv/
+env/
+
+# Packaging and local tooling
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local credentials, inputs and output
 .env
 .env.*
+/policy.txt
+/answer.txt
+/demo-output.json
+/test-output.txt
+/verification.txt
+
+# Editors and operating systems
+.vscode/
+.idea/
 .DS_Store
+Thumbs.db
