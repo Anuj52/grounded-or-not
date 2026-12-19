@@ -1,9 +1,12 @@
 """Check short English support answers against a policy, using the standard library."""
 
+import argparse
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable
 from decimal import Decimal
+from pathlib import Path
 
 SENTENCE = re.compile(r"(?<=[.!?])\s+|[\r\n]+")
 JOIN = re.compile(r",\s+(?:and|but|however)\s+|;\s+", re.I)
@@ -160,3 +163,47 @@ def check_grounding(reference: str, answer: str, required_facts: Iterable[str] =
         covered = {c["evidence"] for c in claims if c["verdict"] == "SUPPORTED"}
         report["missing_required"] = [fact for fact in required if fact not in covered]
     return report
+
+
+def demo() -> None:
+    examples = json.loads(Path(__file__).with_name("examples.json").read_text(encoding="utf-8"))
+    print("Policy\n" + examples["reference"])
+    for case in examples["cases"]:
+        report = check_grounding(examples["reference"], case["answer"])
+        print(f"\nCase {case['id']}  {report['overall_verdict']}")
+        for item in report["claims"]:
+            print(f"  [{item['verdict']}] {item['claim']}")
+            if item["evidence"]:
+                print(f"    Policy → {item['evidence']}")
+            print(f"    {item['reason']}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--demo", action="store_true", help="Show the nine example answers")
+    mode.add_argument("--reference", type=Path, help="UTF-8 policy file")
+    parser.add_argument("--answer", type=Path, help="UTF-8 answer file")
+    parser.add_argument("--require", action="append", default=[], metavar="SENTENCE",
+                        help="Flag an omitted policy sentence (repeatable)")
+    args = parser.parse_args()
+    try:
+        if args.demo:
+            if args.answer or args.require:
+                parser.error("--demo cannot be combined with --answer or --require")
+            demo()
+            return
+        if not args.answer:
+            parser.error("--reference requires --answer")
+        report = check_grounding(
+            args.reference.read_text(encoding="utf-8-sig"),
+            args.answer.read_text(encoding="utf-8-sig"),
+            args.require,
+        )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()
