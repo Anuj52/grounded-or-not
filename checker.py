@@ -1,6 +1,8 @@
 """Check short English support answers against a policy, using the standard library."""
 
 import re
+from collections import Counter
+from collections.abc import Iterable
 from decimal import Decimal
 
 SENTENCE = re.compile(r"(?<=[.!?])\s+|[\r\n]+")
@@ -22,7 +24,7 @@ ALIASES = {
     "products": "product", "items": "product", "item": "product",
     "returns": "return", "returned": "return", "orders": "order",
     "refunds": "refund", "costs": "cost", "receipts": "receipt",
-    "permitted": "allowed", "must": "required", "may": "can",
+    "permitted": "allowed", "must": "required", "may": "can", "qualifies": "qualify",
 }
 NEGATIVE = {"not", "no", "never", "cannot", "without"}
 RESTRICTIONS = {"unused", "valid", "only", "required"}
@@ -43,7 +45,7 @@ def normalize_text(text: str) -> str:
 
 
 def sentences(text: str) -> list[str]:
-    return [s.strip() for s in SENTENCE.split(text) if s.strip() and WORD.search(s)]
+    return [s.strip() for s in SENTENCE.split(text) if re.search(r"\w", s)]
 
 
 def extract_claims(answer: str) -> list[str]:
@@ -77,3 +79,84 @@ def retrieve_evidence(claim: str, sentences: list[str]) -> list[tuple[str, float
             score = len(query & topic) / len(query | topic)
             ranked.append((sentence, score))
     return sorted(ranked, key=lambda pair: pair[1], reverse=True)
+
+
+def quantities(text: str) -> list[tuple[Decimal, str]]:
+    """Keep values with their units, in order. Business days are a separate unit."""
+    pairs = []
+    for match in QUANTITY.finditer(normalize_text(text)):
+        value = Decimal(match["value"].replace(",", ""))
+        unit = (match["currency"] or match["unit"] or "").rstrip(".")
+        pairs.append((value, CURRENCIES.get(unit, unit)))
+    return pairs
+
+
+def detect_contradiction(claim: str, evidence: str) -> str | None:
+    """Explain an explicit conflict with one relevant sentence, if present."""
+    given, expected = quantities(claim), quantities(evidence)
+    if len(given) == len(expected):
+        for (value, unit), (target, target_unit) in zip(given, expected):
+            if value != target or (unit and target_unit and unit != target_unit):
+                actual = f"{value} {unit}".strip()
+                policy = f"{target} {target_unit}".strip()
+                return f"The policy states {policy} but the claim states {actual}."
+
+    stated, policy_words = words(claim), words(evidence)
+    if bool(stated & NEGATIVE) != bool(policy_words & NEGATIVE):
+        if "without" in stated and "required" in policy_words:
+            return "The claim waives a requirement in the policy."
+        return "The claim reverses the policy’s positive or negative wording."
+
+    removed = (policy_words - stated) & RESTRICTIONS
+    if removed and stated & UNIVERSAL:
+        return f"The claim explicitly removes the condition {min(removed)!r}."
+    return None
+
+
+def verify_claim(claim: str, evidence: list[tuple[str, float]]) -> dict:
+    """Use the stored relevance score, then verify against just the best sentence."""
+    result = {"claim": claim, "verdict": "UNSUPPORTED", "evidence": None}
+    if not evidence or evidence[0][1] < MIN_RELEVANCE:
+        return {**result, "reason": "No relevant policy sentence found."}
+
+    best, score = evidence[0]
+    if any(s == score and text != best for text, s in evidence[1:]):
+        return {**result, "reason": "Several policy sentences match equally well."}
+
+    result["evidence"] = best
+    conflict = detect_contradiction(claim, best)
+    if conflict:
+        return {**result, "verdict": "CONTRADICTED", "reason": conflict}
+
+    # A close textual match can still omit an eligibility condition.
+    stated, policy_words = words(claim), words(best)
+    missing = (policy_words - stated) & RESTRICTIONS
+    if missing:
+        return {**result, "reason": f"Omits required condition {min(missing)!r}."}
+    if quantities(claim) != quantities(best):
+        return {**result, "reason": "A quantity or unit is missing from one side."}
+    if score < MIN_SUPPORT or stated - policy_words:
+        return {**result, "reason": "The policy does not establish the full claim."}
+    return {**result, "verdict": "SUPPORTED", "reason": "The claim matches the cited policy."}
+
+
+def check_grounding(reference: str, answer: str, required_facts: Iterable[str] = ()) -> dict:
+    """Any two distinct verdicts give MIXED, including SUPPORTED + CONTRADICTED."""
+    policy = sentences(reference)
+    claims = [verify_claim(c, retrieve_evidence(c, policy)) for c in extract_claims(answer)]
+    counts = Counter(c["verdict"] for c in claims)
+    report = {
+        "overall_verdict": "MIXED" if len(counts) > 1 else next(iter(counts), None),
+        "total_claims": len(claims),
+        "supported": counts["SUPPORTED"],
+        "unsupported": counts["UNSUPPORTED"],
+        "contradicted": counts["CONTRADICTED"],
+        "claims": claims,
+    }
+    required = list(required_facts)
+    if required:
+        if not set(required).issubset(policy):
+            raise ValueError("Each required fact must be an exact policy sentence.")
+        covered = {c["evidence"] for c in claims if c["verdict"] == "SUPPORTED"}
+        report["missing_required"] = [fact for fact in required if fact not in covered]
+    return report
