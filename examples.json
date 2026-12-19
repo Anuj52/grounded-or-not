@@ -1,0 +1,59 @@
+{
+  "reference": "Standard shipping costs ₹50. Express shipping costs ₹120. Unused products can be returned within 30 days of delivery. A valid receipt is required. Refunds are processed within 7 business days. International orders are not eligible for returns.",
+  "cases": [
+    {
+      "id": "01",
+      "answer": "Standard shipping costs ₹50. A valid receipt is required.",
+      "expected": ["SUPPORTED", "SUPPORTED"],
+      "overall": "SUPPORTED"
+    },
+    {
+      "id": "02",
+      "answer": "Every customer receives a free gift.",
+      "expected": ["UNSUPPORTED"],
+      "overall": "UNSUPPORTED"
+    },
+    {
+      "id": "03",
+      "answer": "Standard shipping costs ₹50, and tracking is free.",
+      "expected": ["SUPPORTED", "UNSUPPORTED"],
+      "overall": "MIXED"
+    },
+    {
+      "id": "04",
+      "answer": "Standard shipping costs ₹100.",
+      "expected": ["CONTRADICTED"],
+      "overall": "CONTRADICTED"
+    },
+    {
+      "id": "05",
+      "answer": "International orders are eligible for returns.",
+      "expected": ["CONTRADICTED"],
+      "overall": "CONTRADICTED"
+    },
+    {
+      "id": "06",
+      "answer": "The company was founded in 2015.",
+      "expected": ["UNSUPPORTED"],
+      "overall": "UNSUPPORTED"
+    },
+    {
+      "id": "07",
+      "answer": "Standard shipping costs ₹120.",
+      "expected": ["CONTRADICTED"],
+      "overall": "CONTRADICTED"
+    },
+    {
+      "id": "08",
+      "answer": "All products can be returned within 30 days, regardless of use.",
+      "expected": ["CONTRADICTED"],
+      "overall": "CONTRADICTED"
+    },
+    {
+      "id": "09",
+      "answer": "Products can be returned within 30 days.",
+      "expected": ["UNSUPPORTED"],
+      "overall": "UNSUPPORTED"
+    }
+  ]
+}
