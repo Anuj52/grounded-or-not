@@ -1,0 +1,19 @@
+reference,claim,expected
+Day admission costs ₹90. Evening admission costs ₹150.,Evening admission costs INR 150.00.,SUPPORTED
+Advance reservations are permitted.,Advance reservations are allowed.,SUPPORTED
+A valid student card is required.,A valid student card is required.,SUPPORTED
+Water bottles are prohibited.,Water bottles are not allowed.,SUPPORTED
+Visitors may borrow two maps.,Visitors can borrow two maps.,SUPPORTED
+A replacement badge costs £8.,A replacement badge costs £8.,SUPPORTED
+Day admission costs ₹90. Evening admission costs ₹150.,Day admission costs ₹150.,CONTRADICTED
+Advance reservations are permitted.,Advance reservations are not allowed.,CONTRADICTED
+A valid student card is required.,A valid student card is not required.,CONTRADICTED
+Water bottles are prohibited.,Water bottles are allowed.,CONTRADICTED
+Card delivery takes 4 business days.,Card delivery takes 4 hours.,CONTRADICTED
+A replacement badge costs £8.,A replacement badge costs $8.,CONTRADICTED
+Day admission costs ₹90.,Weekend admission costs ₹180.,UNSUPPORTED
+A valid student card is required.,A student card is required.,UNSUPPORTED
+Advance reservations are permitted.,Advance reservations are free.,UNSUPPORTED
+Card delivery takes 4 business days.,A courier will phone before arrival.,UNSUPPORTED
+The customer pays the supplier.,The supplier pays the customer.,UNSUPPORTED
+Only sealed boxes qualify.,Only boxes qualify.,UNSUPPORTED
