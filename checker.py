@@ -3,7 +3,7 @@
 import argparse
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
 from pathlib import Path
@@ -15,12 +15,24 @@ CURRENCIES = {
     "₹": "INR", "inr": "INR", "rs": "INR", "rupees": "INR", "rupee": "INR",
     "$": "USD", "usd": "USD", "€": "EUR", "eur": "EUR", "£": "GBP", "gbp": "GBP",
 }
-QUANTITY = re.compile(
-    r"(?<!\w)(?:(?P<currency>[₹$€£]|inr|rs\.?|usd|eur|gbp)\s*)?"
-    r"(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)"
-    r"(?:\s*(?P<unit>%|(?:business days?|calendar days?|days?|hours?|minutes?|"
-    r"weeks?|months?|years?|rupees?|inr|usd|eur|gbp|kg|gb)\b))?"
+_NUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_UNIT = (
+    r"%|(?:business days?|calendar days?|days?|hours?|minutes?|"
+    r"weeks?|months?|years?|rupees?|inr|usd|eur|gbp|kg|gb|mb|tb)\b"
 )
+QUANTITY = re.compile(
+    rf"(?<!\w)(?:(?P<currency>[₹$€£]|inr|rs\.?|usd|eur|gbp)\s*)?(?P<value>{_NUM})"
+    rf"(?:\s*(?:to|[-–])\s*(?:(?P<currency2>[₹$€£]|inr|rs\.?|usd|eur|gbp)\s*)?(?P<end>{_NUM}))?"
+    rf"(?:\s*(?P<unit>{_UNIT}))?"
+)
+NUMBER_WORDS = {
+    w: str(i) for i, w in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    )
+}
+NUMBER_WORD = re.compile(r"(?<!\bno )(?<!\bevery )(?<!\bany )\b(" + "|".join(NUMBER_WORDS) + r")\b(?!-time\b)")
+STORAGE_UNITS = {"gb", "mb", "tb"}
 
 UNIT_ALIASES = {
     "business days": "business day", "months": "month", "years": "year",
@@ -36,6 +48,7 @@ ALIASES = {
     "returns": "return", "returned": "return", "orders": "order",
     "refunds": "refund", "costs": "cost", "receipts": "receipt",
     "permitted": "allowed", "must": "required", "may": "can", "qualifies": "qualify",
+    "complimentary": "free",
 }
 NEGATIVE = {"not", "no", "never", "cannot", "without"}
 RESTRICTIONS = {"unused", "valid", "only", "required"}
@@ -56,7 +69,7 @@ def normalize_text(text: str) -> str:
         r"\b(?:no (?:fee|charge)s?|free of charge|without (?:a )?(?:fee|charge)s?)\b",
         "free", text,
     )
-    return text
+    return NUMBER_WORD.sub(lambda m: NUMBER_WORDS[m[0]], text)
 
 
 def sentences(text: str) -> list[str]:
@@ -96,46 +109,84 @@ def retrieve_evidence(claim: str, sentences: list[str]) -> list[tuple[str, float
     return sorted(ranked, key=lambda pair: pair[1], reverse=True)
 
 
-def quantities(text: str) -> list[tuple[Decimal, str]]:
-    """Keep values with normalized units; exact clock/week durations map to minutes."""
-    pairs = []
+def quantities(text: str) -> list[tuple[Decimal, Decimal, str]]:
+    """Keep (low, high, unit) triples; exact clock/week durations map to minutes."""
+    items = []
     for match in QUANTITY.finditer(normalize_text(text)):
-        value = Decimal(match["value"].replace(",", ""))
-        unit = (match["currency"] or match["unit"] or "").rstrip(".")
+        low = Decimal(match["value"].replace(",", ""))
+        high = Decimal(match["end"].replace(",", "")) if match["end"] else low
+        unit = (match["currency"] or match["currency2"] or match["unit"] or "").rstrip(".")
         if unit in TIME_MINUTES:
-            pairs.append((value * TIME_MINUTES[unit], "minute"))
+            scale = TIME_MINUTES[unit]
+            items.append((low * scale, high * scale, "minute"))
         else:
             unit = CURRENCIES.get(unit, UNIT_ALIASES.get(unit, unit))
-            pairs.append((value, unit))
-    return pairs
+            items.append((low, high, unit))
+    return items
 
 
-def _format_quantity(value: Decimal, unit: str) -> str:
+def _dimension(unit: str) -> str:
+    if unit in CURRENCIES.values(): return "currency"
+    if unit == "minute" or unit in ("business day", "month", "year"): return "duration"
+    if unit in STORAGE_UNITS: return "storage"
+    if unit == "%": return "percent"
+    return "weight" if unit == "kg" else "count"
+
+
+def _group_quantities(items: list[tuple[Decimal, Decimal, str]]) -> dict[str, list]:
+    grouped: dict[str, list] = defaultdict(list)
+    for item in items:
+        grouped[_dimension(item[2])].append(item)
+    return grouped
+
+
+def _compatible(claim_q: tuple[Decimal, Decimal, str], policy_q: tuple[Decimal, Decimal, str]) -> bool:
+    low, high, unit = claim_q
+    target_low, target_high, target_unit = policy_q
+    return not (unit and target_unit and unit != target_unit) and target_low <= low and high <= target_high
+
+
+def _format_quantity(low: Decimal, high: Decimal, unit: str) -> str:
     if unit == "minute":
         for size, label in ((1440, "day"), (60, "hour"), (1, "minute")):
-            if value % size == 0:
-                amount = int(value // size)
-                return f"{amount} {label}{'' if amount == 1 else 's'}"
-        return f"{format(value.normalize(), 'f')} minutes"
-    num = format(value.normalize(), "f")
-    if unit in ("business day", "month", "year") and value != 1:
+            if low % size == 0 and high % size == 0:
+                lo, hi = int(low // size), int(high // size)
+                return f"{lo} to {hi} {label}s" if lo != hi else f"{lo} {label}{'' if lo == 1 else 's'}"
+        unit = "minutes"
+    lo, hi = format(low.normalize(), "f"), format(high.normalize(), "f")
+    if unit in ("business day", "month", "year") and (low != high or low != 1):
         unit = f"{unit}s"
-    return f"{num} {unit}".strip()
+    return f"{lo} to {hi} {unit}".strip() if low != high else f"{lo} {unit}".strip()
 
 
 def detect_contradiction(claim: str, evidence: str) -> str | None:
     """Explain an explicit conflict with one relevant sentence, if present."""
     stated, policy_words = words(claim), words(evidence)
-    same_topic = (stated - IGNORE_FOR_RANKING) == (policy_words - IGNORE_FOR_RANKING)
-    given, expected = quantities(claim), quantities(evidence)
-    if len(given) == len(expected):
-        for (value, unit), (target, target_unit) in zip(given, expected):
-            # Compare prices only for the same service.
-            is_price = unit in CURRENCIES.values() or target_unit in CURRENCIES.values()
-            if is_price and not same_topic:
-                continue
-            if value != target or (unit and target_unit and unit != target_unit):
-                return f"The policy states {_format_quantity(target, target_unit)} but the claim states {_format_quantity(value, unit)}."
+    claim_topic, policy_topic = stated - IGNORE_FOR_RANKING, policy_words - IGNORE_FOR_RANKING
+    same_topic = claim_topic == policy_topic
+    given_groups, expected_groups = _group_quantities(quantities(claim)), _group_quantities(quantities(evidence))
+    subset_multi = (len(expected_groups) > len(given_groups) and claim_topic <= policy_topic
+                    and not ((policy_words - stated) & RESTRICTIONS))
+    for dim, given in given_groups.items():
+        expected = expected_groups.get(dim)
+        if not expected or len(given) != len(expected):
+            continue
+        if dim == "currency" and not (same_topic or subset_multi):
+            continue
+        for claim_q, policy_q in zip(given, expected):
+            if not _compatible(claim_q, policy_q):
+                return f"The policy states {_format_quantity(*policy_q)} but the claim states {_format_quantity(*claim_q)}."
+
+    price_topic = (claim_topic - {"free", "cost"}) == (policy_topic - {"free", "cost"})
+    if price_topic:
+        claim_free = "free" in stated and not (stated & NEGATIVE)
+        policy_free = "free" in policy_words and not (policy_words & NEGATIVE)
+        claim_paid = next((q for q in given_groups.get("currency", ()) if q[1] > 0), None)
+        policy_paid = next((q for q in expected_groups.get("currency", ()) if q[1] > 0), None)
+        if claim_free and policy_paid:
+            return f"The policy states {_format_quantity(*policy_paid)} but the claim states free."
+        if policy_free and claim_paid:
+            return f"The policy states free but the claim states {_format_quantity(*claim_paid)}."
 
     if bool(stated & NEGATIVE) != bool(policy_words & NEGATIVE):
         if "without" in stated and "required" in policy_words:
@@ -175,9 +226,18 @@ def verify_claim(claim: str, evidence: list[tuple[str, float]], has_policy: bool
     missing = (policy_words - stated) & RESTRICTIONS
     if missing:
         return {**result, "reason": f"Omits required condition {min(missing)!r}."}
-    if quantities(claim) != quantities(best):
+    given_groups, expected_groups = _group_quantities(quantities(claim)), _group_quantities(quantities(best))
+    dims_ok = bool(given_groups) and all(
+        dim in expected_groups and len(items) == len(expected_groups[dim])
+        and all(_compatible(c, p) for c, p in zip(items, expected_groups[dim]))
+        for dim, items in given_groups.items()
+    )
+    multi_subset = len(expected_groups) > len(given_groups) and dims_ok and score >= 0.5
+    if not (dims_ok if multi_subset else (
+        given_groups.keys() == expected_groups.keys() and (not given_groups or dims_ok)
+    )):
         return {**result, "reason": "The policy does not establish this amount for this subject."}
-    if score < MIN_SUPPORT or stated - policy_words:
+    if (score < MIN_SUPPORT and not multi_subset) or stated - policy_words:
         return {**result, "reason": "The policy does not establish the full claim."}
     return {**result, "verdict": "SUPPORTED", "reason": "The claim matches the cited policy."}
 

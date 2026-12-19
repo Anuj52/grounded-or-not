@@ -243,6 +243,91 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(claim["verdict"], "UNSUPPORTED")
         self.assertIn("unused", claim["reason"])
 
+    def test_multi_figure_sentence_contradiction_and_support(self):
+        policy = "Basic tier costs $9 and includes 5 GB of storage."
+        price_bad = check_grounding(policy, "Basic tier costs $29.")["claims"][0]
+        self.assertEqual(price_bad["verdict"], "CONTRADICTED")
+        self.assertIn("9 USD", price_bad["reason"])
+        self.assertIn("29 USD", price_bad["reason"])
+        self.assertEqual(check_grounding(policy, "Basic tier costs $9.")["overall_verdict"], "SUPPORTED")
+        storage_bad = check_grounding(policy, "Basic tier includes 20 GB of storage.")["claims"][0]
+        self.assertEqual(storage_bad["verdict"], "CONTRADICTED")
+        self.assertIn("5 gb", storage_bad["reason"])
+        self.assertIn("20 gb", storage_bad["reason"])
+        self.assertEqual(
+            check_grounding(policy, "Basic tier includes 5 GB of storage.")["overall_verdict"],
+            "SUPPORTED",
+        )
+        self.assertEqual(
+            check_grounding(policy, "Pro tier costs $29.")["overall_verdict"],
+            "UNSUPPORTED",
+        )
+
+    def test_free_and_complimentary_vs_paid_contradiction_both_directions(self):
+        for policy, answer in (
+            ("Parking is complimentary.", "Parking costs $10."),
+            ("Parking is free.", "Parking costs $10."),
+            ("Standard shipping costs ₹50.", "Standard shipping is free."),
+            ("Standard shipping costs ₹50.", "Standard shipping is complimentary."),
+            ("Standard shipping costs ₹50.", "There is no charge for standard shipping."),
+        ):
+            with self.subTest(policy=policy, answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], "CONTRADICTED")
+        self.assertEqual(
+            check_grounding("Standard shipping costs ₹50.", "Express shipping is free.")["overall_verdict"],
+            "UNSUPPORTED",
+        )
+        self.assertEqual(
+            check_grounding("Advance reservations are permitted.", "Advance reservations are free.")["overall_verdict"],
+            "UNSUPPORTED",
+        )
+
+    def test_number_words_zero_through_twenty(self):
+        for policy, answer, expected in (
+            ("Returns take three days.", "Returns take 3 days.", "SUPPORTED"),
+            ("Visitors may borrow two maps.", "Visitors may borrow 2 maps.", "SUPPORTED"),
+            ("Visitors may borrow twenty maps.", "Visitors may borrow 5 maps.", "CONTRADICTED"),
+            ("No one can enter.", "No one can enter.", "SUPPORTED"),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], expected)
+
+    def test_numeric_ranges_inside_and_outside(self):
+        for policy, answer, expected in (
+            ("Delivery takes 5 to 7 days.", "Delivery takes 6 days.", "SUPPORTED"),
+            ("Delivery takes 5-7 days.", "Delivery takes 6 days.", "SUPPORTED"),
+            ("Delivery takes 5 to 7 days.", "Delivery takes 10 days.", "CONTRADICTED"),
+            ("Delivery takes 5-7 days.", "Delivery takes 3 days.", "CONTRADICTED"),
+            ("Delivery takes 5 to 7 business days.", "Delivery takes 6 business days.", "SUPPORTED"),
+            ("Delivery takes 5 to 7 business days.", "Delivery takes 6 days.", "CONTRADICTED"),
+        ):
+            with self.subTest(policy=policy, answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], expected)
+
+    def test_months_and_years_stay_distinct_from_days(self):
+        for policy, answer in (
+            ("Memberships renew every 1 month.", "Memberships renew every 30 days."),
+            ("Warranties last 1 year.", "Warranties last 365 days."),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], "CONTRADICTED")
+
+    @unittest.expectedFailure
+    def test_known_limitation_role_swap(self):
+        report = check_grounding(
+            "The customer pays the supplier.",
+            "The supplier pays the customer.",
+        )
+        self.assertEqual(report["overall_verdict"], "UNSUPPORTED")
+
+    @unittest.expectedFailure
+    def test_known_limitation_unlisted_silent_qualifier(self):
+        report = check_grounding(
+            "Only sealed boxes qualify.",
+            "Only boxes qualify.",
+        )
+        self.assertEqual(report["overall_verdict"], "UNSUPPORTED")
+
 
 if __name__ == "__main__":
     unittest.main()
