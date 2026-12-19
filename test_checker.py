@@ -26,11 +26,11 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(result["overall_verdict"], case["overall"])
                 self.assertEqual([c["verdict"] for c in claims], case["expected"])
                 self.assertEqual(result["total_claims"], len(case["expected"]))
-                for label in ("SUPPORTED", "UNSUPPORTED", "CONTRADICTED"):
+                for label in ("SUPPORTED", "UNSUPPORTED", "CONTRADICTED", "OFF_TOPIC"):
                     self.assertEqual(result[label.lower()], case["expected"].count(label))
                 for c in claims:
                     self.assertTrue(c["reason"].strip())
-                    if c["verdict"] != "UNSUPPORTED":
+                    if c["verdict"] not in ("UNSUPPORTED", "OFF_TOPIC"):
                         self.assertIn(c["evidence"], sentences(REFERENCE))
 
     def test_demo_works_without_expected_labels(self):
@@ -143,6 +143,105 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(verify_claim(fact, [(fact, 0.3)])["verdict"], "UNSUPPORTED")
         tied = check_grounding("Day tickets cost £5. Night tickets cost £8.", "Tickets cost £5.")
         self.assertEqual(tied["overall_verdict"], "UNSUPPORTED")
+
+    def test_equivalent_durations_are_supported(self):
+        for policy, answer in (
+            ("Returns are allowed within 14 days.", "Returns are allowed within 2 weeks."),
+            ("Access lasts 24 hours.", "Access lasts 1 day."),
+            ("Support responds within 1.5 hours.", "Support responds within 90 minutes."),
+            ("Trials run for 7 calendar days.", "Trials run for 1 week."),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], "SUPPORTED")
+        conflict = check_grounding("Returns are allowed within 14 days.",
+                                   "Returns are allowed within 3 weeks.")["claims"][0]
+        self.assertEqual(conflict["verdict"], "CONTRADICTED")
+        self.assertIn("14 days", conflict["reason"])
+        self.assertIn("21 days", conflict["reason"])
+
+    def test_business_days_stay_distinct_from_calendar_and_weeks(self):
+        policy = "Refunds are processed within 7 business days."
+        for answer in ("Refunds are processed within 1 week.",
+                       "Refunds are processed within 7 calendar days."):
+            with self.subTest(answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], "CONTRADICTED")
+
+    def test_no_charge_paraphrase_matches_free(self):
+        policy = "The first card is free."
+        for answer in (
+            "There is no charge for the first card.",
+            "The first card is free of charge.",
+            "The first card is without a fee.",
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], "SUPPORTED")
+        self.assertEqual(
+            check_grounding(policy, "The first card is not free.")["overall_verdict"],
+            "CONTRADICTED",
+        )
+
+    def test_off_topic_is_distinct_from_unsupported(self):
+        unrelated = check_grounding(REFERENCE, "Feed the sourdough starter with flour and water.")
+        self.assertEqual(unrelated["overall_verdict"], "OFF_TOPIC")
+        self.assertEqual(unrelated["off_topic"], 1)
+        self.assertIsNone(unrelated["claims"][0]["evidence"])
+        mixed = check_grounding(
+            REFERENCE, "Standard shipping costs ₹50, and sourdough needs flour and water."
+        )
+        self.assertEqual(mixed["overall_verdict"], "MIXED")
+        self.assertEqual([c["verdict"] for c in mixed["claims"]], ["SUPPORTED", "OFF_TOPIC"])
+        self.assertEqual(mixed["supported"], 1)
+        self.assertEqual(mixed["off_topic"], 1)
+
+    def test_adversarial_conflicting_conditions_and_universals(self):
+        policy = "Only members can book rooms."
+        for answer in ("Anyone can book rooms.", "Everyone can book rooms."):
+            with self.subTest(answer=answer):
+                claim = check_grounding(policy, answer)["claims"][0]
+                self.assertEqual(claim["verdict"], "CONTRADICTED")
+                self.assertIn("only", claim["reason"])
+        self.assertEqual(
+            check_grounding(
+                "Unused products can be returned within 2 weeks.",
+                "All products can be returned within 14 days.",
+            )["overall_verdict"],
+            "CONTRADICTED",
+        )
+
+    def test_adversarial_subject_confusion_with_shared_quantity(self):
+        basic = "Basic plan costs $10 monthly."
+        pro = "Pro plan costs $25 monthly."
+        claim_text = "Basic plan costs $25 monthly."
+        ranked = retrieve_evidence(claim_text, [pro, basic])
+        self.assertEqual(ranked[0][0], basic)
+        claim = check_grounding(f"{pro} {basic}", claim_text)["claims"][0]
+        self.assertEqual(claim["verdict"], "CONTRADICTED")
+        self.assertEqual(claim["evidence"], basic)
+
+    def test_adversarial_paraphrase_double_negation_and_synonyms(self):
+        self.assertEqual(
+            check_grounding("Water bottles are prohibited.",
+                            "Water bottles are not allowed.")["overall_verdict"],
+            "SUPPORTED",
+        )
+        self.assertEqual(
+            check_grounding("Water bottles are prohibited.",
+                            "Water bottles are allowed.")["overall_verdict"],
+            "CONTRADICTED",
+        )
+        self.assertEqual(
+            check_grounding("Items are permitted within 1 week.",
+                            "Products are allowed within 7 days.")["overall_verdict"],
+            "SUPPORTED",
+        )
+
+    def test_adversarial_silent_omission_preserved_with_duration_normalization(self):
+        claim = check_grounding(
+            "Unused products can be returned within 2 weeks.",
+            "Products can be returned within 14 days.",
+        )["claims"][0]
+        self.assertEqual(claim["verdict"], "UNSUPPORTED")
+        self.assertIn("unused", claim["reason"])
 
 
 if __name__ == "__main__":

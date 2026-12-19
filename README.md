@@ -10,7 +10,7 @@ From the project directory, run the nine examples with Python 3.10+.
 python checker.py --demo
 ```
 
-The checker runs offline using only the Python standard library. The command prints JSON. In Case 03, for example, the policy supports the shipping price and says nothing about free tracking, so the answer gets `MIXED`.
+The checker runs offline using only the Python standard library. The command prints JSON. In Case 03, for example, the policy supports the shipping price and has no overlap with free tracking, so the answer gets `MIXED`.
 
 | Task | Command |
 | --- | --- |
@@ -30,11 +30,11 @@ Replace each `<file>` with a path. You can also call `check_grounding(reference,
 
 | Check | Decision |
 | --- | --- |
-| Quantity and unit | Compare numbers with their currency or unit. Business days and days are distinct. Only flag conflicting prices when subject terms match. An unlisted service with a different price is `UNSUPPORTED`. |
-| Polarity | Check whether the answer reverses a permission or requirement, including “without a receipt” when a receipt is required. |
+| Quantity and unit | Compare numbers with their normalized currency or unit. Exact clock and week durations convert to minutes (`14 days` = `2 weeks`, `24 hours` = `1 day`, `90 minutes` = `1.5 hours`, `7 calendar days` = `1 week`). Business days, months and years stay distinct. Only flag conflicting prices when subject terms match. An unlisted service with a different price is `UNSUPPORTED`. |
+| Polarity | Check whether the answer reverses a permission or requirement, including “without a receipt” when a receipt is required. Common fee-waiver phrases (`no charge`, `no fee`, `free of charge`, `without a fee`) normalize to `free`. |
 | Scope | Treat “unused” as a requirement in the demo policy. Explicitly removing it gives `CONTRADICTED` (Case 08). Silently omitting it gives `UNSUPPORTED` (Case 09). |
 
-**Default to `UNSUPPORTED` when uncertain.** A tie between different sentences or a score below 0.25 gives insufficient evidence. Support requires at least 0.65 similarity, matched quantities, no new claim terms and no omitted known restrictions. These thresholds are heuristics.
+**Separate `OFF_TOPIC` from `UNSUPPORTED`.** When a non-empty policy shares zero subject terms with a claim, the claim is `OFF_TOPIC` (Case 02, Case 06). When subject terms overlap—even weakly, or with ties or omitted conditions—the claim falls back to `UNSUPPORTED`. Support requires at least 0.65 similarity, matched quantities, no new claim terms and no omitted known restrictions. These thresholds are heuristics.
 
 **Combine verdicts.** A unanimous answer gets its claims’ verdict. Any combination of different verdicts gives `MIXED`, including `SUPPORTED` plus `CONTRADICTED`. An empty answer yields zero claims and a `null` verdict. With an empty policy, every claim is `UNSUPPORTED`.
 
@@ -47,13 +47,13 @@ Replace each `<file>` with a path. You can also call `check_grounding(reference,
 | Similarity alone | 6 | 9 |
 | Full checker | 6 | 2 |
 
-The checker gave the correct three-way verdict on **16 of 18 claims**. Run `python evaluate.py` to see the confusion matrix and both mistakes. I selected these cases to probe specific failures, so the results don't estimate accuracy on real customer answers.
+The checker gave the correct three-way verdict on **15 of 18 claims** (CSV line 17, *“A courier will phone before arrival.”*, shares no lexical tokens with *“Card delivery takes 4 business days.”*, so it now returns `OFF_TOPIC` instead of `UNSUPPORTED`; before adding `OFF_TOPIC`, the checker scored 16/18). Run `python evaluate.py` to see the confusion matrix and all three disagreements. I selected these cases to probe specific failures, so the results don't estimate accuracy on real customer answers.
 
-The tests check all nine overall verdicts and all 11 claim verdicts in order. This summary comes from `python -m unittest -v` on Python 3.12.16.
+The 23 unit tests check all nine overall verdicts, all 11 claim verdicts in order, duration equivalence, fee-waiver paraphrases, `OFF_TOPIC` separation, conflicting conditions, subject confusion and silent omissions. This summary comes from `python -m unittest -v` on Python 3.12.3.
 
 ```text
 ----------------------------------------------------------------------
-Ran 15 tests in 0.004s
+Ran 23 tests in 0.012s
 
 OK
 ```
@@ -72,6 +72,7 @@ These four case objects are copied verbatim from `python checker.py --demo`.
       "supported": 2,
       "unsupported": 0,
       "contradicted": 0,
+      "off_topic": 0,
       "claims": [
         {
           "claim": "Standard shipping costs ₹50.",
@@ -101,8 +102,9 @@ These four case objects are copied verbatim from `python checker.py --demo`.
       "overall_verdict": "MIXED",
       "total_claims": 2,
       "supported": 1,
-      "unsupported": 1,
+      "unsupported": 0,
       "contradicted": 0,
+      "off_topic": 1,
       "claims": [
         {
           "claim": "Standard shipping costs ₹50",
@@ -112,9 +114,9 @@ These four case objects are copied verbatim from `python checker.py --demo`.
         },
         {
           "claim": "tracking is free.",
-          "verdict": "UNSUPPORTED",
+          "verdict": "OFF_TOPIC",
           "evidence": null,
-          "reason": "No relevant policy sentence found."
+          "reason": "No topic overlap with the policy document."
         }
       ]
     }
@@ -134,6 +136,7 @@ These four case objects are copied verbatim from `python checker.py --demo`.
       "supported": 0,
       "unsupported": 0,
       "contradicted": 1,
+      "off_topic": 0,
       "claims": [
         {
           "claim": "Standard shipping costs ₹120.",
@@ -159,6 +162,7 @@ These four case objects are copied verbatim from `python checker.py --demo`.
       "supported": 0,
       "unsupported": 0,
       "contradicted": 1,
+      "off_topic": 0,
       "claims": [
         {
           "claim": "International orders are eligible for returns.",
@@ -180,6 +184,8 @@ Two probes outside the nine examples produced false positives. Both answers shou
 | --- | --- | --- | --- |
 | The customer pays the supplier. | The supplier pays the customer. | `SUPPORTED` | Both statements contain the same words. The bag of words loses who pays whom. |
 | Only sealed boxes qualify. | Only boxes qualify. | `SUPPORTED` | “Only” remains, but “sealed” disappears. The fixed qualifier list misses the change in eligibility. |
+
+**Lexical `OFF_TOPIC` trade-off.** Without embeddings or world knowledge, zero word overlap cannot distinguish an unrelated fact (*“The company was founded in 2015.”*) from a domain-relevant claim using unfamiliar words (*“A courier will phone before arrival.”* on `evaluation.csv` line 17). Both return `OFF_TOPIC`.
 
 **Next change.** Pair a lightweight natural language inference (NLI) model with the existing quantity and negation checks. The model would see the full sentence and claim in order, so it could evaluate roles and conditions in context. I would measure false support on unseen examples of these two failures alongside correct paraphrases.
 

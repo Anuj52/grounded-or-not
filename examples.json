@@ -10,13 +10,13 @@
     {
       "id": "02",
       "answer": "Every customer receives a free gift.",
-      "expected": ["UNSUPPORTED"],
-      "overall": "UNSUPPORTED"
+      "expected": ["OFF_TOPIC"],
+      "overall": "OFF_TOPIC"
     },
     {
       "id": "03",
       "answer": "Standard shipping costs ₹50, and tracking is free.",
-      "expected": ["SUPPORTED", "UNSUPPORTED"],
+      "expected": ["SUPPORTED", "OFF_TOPIC"],
       "overall": "MIXED"
     },
     {
@@ -34,8 +34,8 @@
     {
       "id": "06",
       "answer": "The company was founded in 2015.",
-      "expected": ["UNSUPPORTED"],
-      "overall": "UNSUPPORTED"
+      "expected": ["OFF_TOPIC"],
+      "overall": "OFF_TOPIC"
     },
     {
       "id": "07",

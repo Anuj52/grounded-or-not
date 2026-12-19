@@ -22,7 +22,15 @@ QUANTITY = re.compile(
     r"weeks?|months?|years?|rupees?|inr|usd|eur|gbp|kg|gb)\b))?"
 )
 
-STOP = set("a an the is are was were be been of for to on in at by from you your we".split())
+UNIT_ALIASES = {
+    "business days": "business day", "months": "month", "years": "year",
+}
+TIME_MINUTES = {
+    "minute": 1, "minutes": 1, "hour": 60, "hours": 60, "day": 1440,
+    "days": 1440, "calendar day": 1440, "calendar days": 1440,
+    "week": 10080, "weeks": 10080,
+}
+STOP = set("a an the is are was were be been of for to on in at by from with and or you your we there".split())
 ALIASES = {
     "products": "product", "items": "product", "item": "product",
     "returns": "return", "returned": "return", "orders": "order",
@@ -31,7 +39,7 @@ ALIASES = {
 }
 NEGATIVE = {"not", "no", "never", "cannot", "without"}
 RESTRICTIONS = {"unused", "valid", "only", "required"}
-UNIVERSAL = {"all", "every", "everyone", "any", "regardless", "always"}
+UNIVERSAL = {"all", "every", "everyone", "anyone", "any", "regardless", "always"}
 # These words affect verification, but are weak indicators of the subject.
 IGNORE_FOR_RANKING = NEGATIVE | RESTRICTIONS | UNIVERSAL | {"can", "within"}
 MIN_RELEVANCE = 0.25
@@ -44,6 +52,10 @@ def normalize_text(text: str) -> str:
     for word, phrase in (("ineligible", "not eligible"), ("unavailable", "not available"),
                          ("prohibited", "not allowed")):
         text = re.sub(rf"\b{word}\b", phrase, text)
+    text = re.sub(
+        r"\b(?:no (?:fee|charge)s?|free of charge|without (?:a )?(?:fee|charge)s?)\b",
+        "free", text,
+    )
     return text
 
 
@@ -85,13 +97,30 @@ def retrieve_evidence(claim: str, sentences: list[str]) -> list[tuple[str, float
 
 
 def quantities(text: str) -> list[tuple[Decimal, str]]:
-    """Keep values with their units, in order. Business days are a separate unit."""
+    """Keep values with normalized units; exact clock/week durations map to minutes."""
     pairs = []
     for match in QUANTITY.finditer(normalize_text(text)):
         value = Decimal(match["value"].replace(",", ""))
         unit = (match["currency"] or match["unit"] or "").rstrip(".")
-        pairs.append((value, CURRENCIES.get(unit, unit)))
+        if unit in TIME_MINUTES:
+            pairs.append((value * TIME_MINUTES[unit], "minute"))
+        else:
+            unit = CURRENCIES.get(unit, UNIT_ALIASES.get(unit, unit))
+            pairs.append((value, unit))
     return pairs
+
+
+def _format_quantity(value: Decimal, unit: str) -> str:
+    if unit == "minute":
+        for size, label in ((1440, "day"), (60, "hour"), (1, "minute")):
+            if value % size == 0:
+                amount = int(value // size)
+                return f"{amount} {label}{'' if amount == 1 else 's'}"
+        return f"{format(value.normalize(), 'f')} minutes"
+    num = format(value.normalize(), "f")
+    if unit in ("business day", "month", "year") and value != 1:
+        unit = f"{unit}s"
+    return f"{num} {unit}".strip()
 
 
 def detect_contradiction(claim: str, evidence: str) -> str | None:
@@ -106,9 +135,7 @@ def detect_contradiction(claim: str, evidence: str) -> str | None:
             if is_price and not same_topic:
                 continue
             if value != target or (unit and target_unit and unit != target_unit):
-                actual = f"{value} {unit}".strip()
-                policy = f"{target} {target_unit}".strip()
-                return f"The policy states {policy} but the claim states {actual}."
+                return f"The policy states {_format_quantity(target, target_unit)} but the claim states {_format_quantity(value, unit)}."
 
     if bool(stated & NEGATIVE) != bool(policy_words & NEGATIVE):
         if "without" in stated and "required" in policy_words:
@@ -123,10 +150,15 @@ def detect_contradiction(claim: str, evidence: str) -> str | None:
     return None
 
 
-def verify_claim(claim: str, evidence: list[tuple[str, float]]) -> dict:
+def verify_claim(claim: str, evidence: list[tuple[str, float]], has_policy: bool = True) -> dict:
     """Use the stored relevance score, then verify against just the best sentence."""
     result = {"claim": claim, "verdict": "UNSUPPORTED", "evidence": None}
-    if not evidence or evidence[0][1] < MIN_RELEVANCE:
+    if not evidence:
+        if has_policy:
+            return {**result, "verdict": "OFF_TOPIC",
+                    "reason": "No topic overlap with the policy document."}
+        return {**result, "reason": "No relevant policy sentence found."}
+    if evidence[0][1] < MIN_RELEVANCE:
         return {**result, "reason": "No relevant policy sentence found."}
 
     best, score = evidence[0]
@@ -153,7 +185,8 @@ def verify_claim(claim: str, evidence: list[tuple[str, float]]) -> dict:
 def check_grounding(reference: str, answer: str, required_facts: Iterable[str] = ()) -> dict:
     """Any two distinct verdicts give MIXED, including SUPPORTED + CONTRADICTED."""
     policy = sentences(reference)
-    claims = [verify_claim(c, retrieve_evidence(c, policy)) for c in extract_claims(answer)]
+    claims = [verify_claim(c, retrieve_evidence(c, policy), bool(policy))
+              for c in extract_claims(answer)]
     counts = Counter(c["verdict"] for c in claims)
     report = {
         "overall_verdict": "MIXED" if len(counts) > 1 else next(iter(counts), None),
@@ -161,6 +194,7 @@ def check_grounding(reference: str, answer: str, required_facts: Iterable[str] =
         "supported": counts["SUPPORTED"],
         "unsupported": counts["UNSUPPORTED"],
         "contradicted": counts["CONTRADICTED"],
+        "off_topic": counts["OFF_TOPIC"],
         "claims": claims,
     }
     required = list(required_facts)

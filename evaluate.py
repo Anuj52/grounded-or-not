@@ -7,6 +7,7 @@ from pathlib import Path
 from checker import MIN_SUPPORT, check_grounding, retrieve_evidence, sentences
 
 LABELS = ("SUPPORTED", "UNSUPPORTED", "CONTRADICTED")
+PRED_LABELS = LABELS + ("OFF_TOPIC",)
 
 
 def evaluate(cases):
@@ -33,9 +34,9 @@ def evaluate(cases):
             accepted["Full checker", gold == "SUPPORTED"] += 1
 
     print("Expected vs predicted (one claim per row)")
-    print(f"{'Expected':<16}" + "".join(f"{label:>15}" for label in LABELS))
+    print(f"{'Expected':<16}" + "".join(f"{label:>15}" for label in PRED_LABELS))
     for gold in LABELS:
-        print(f"{gold:<16}" + "".join(f"{counts[gold, pred]:>15}" for pred in LABELS))
+        print(f"{gold:<16}" + "".join(f"{counts[gold, pred]:>15}" for pred in PRED_LABELS))
     correct = sum(counts[label, label] for label in LABELS)
     positives = sum(counts["SUPPORTED", label] for label in LABELS)
     print(f"\nCorrect three-way verdicts  {correct}/{counts.total()}")
