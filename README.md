@@ -49,11 +49,11 @@ Replace each `<file>` with a path. You can also call `check_grounding(reference,
 
 The checker gave the correct three-way verdict on **15 of 18 claims** (CSV line 17, *“A courier will phone before arrival.”*, shares no lexical tokens with *“Card delivery takes 4 business days.”*, so it now returns `OFF_TOPIC` instead of `UNSUPPORTED`; before adding `OFF_TOPIC`, the checker scored 16/18). Run `python evaluate.py` to see the confusion matrix and all three disagreements. I selected these cases to probe specific failures, so the results don't estimate accuracy on real customer answers.
 
-The 30 unit tests (28 passing plus 2 `@unittest.expectedFailure` limitation tests) check all nine overall verdicts, all 11 claim verdicts in order, multi-figure dimension matching, `free`/`complimentary` vs. paid amounts, number words, ranges, duration equivalence, `OFF_TOPIC` separation, conflicting conditions, subject confusion and silent omissions. This summary comes from `python -m unittest -v` on Python 3.12.3.
+The 32 unit tests (30 passing plus 2 `@unittest.expectedFailure` limitation tests) check all nine overall verdicts, all 11 claim verdicts in order, multi-figure dimension matching, `free`/`complimentary` vs. paid amounts, number words, ranges, duration equivalence, `OFF_TOPIC` separation, conflicting conditions, subject confusion, header filtering and silent omissions. This summary comes from `python -m unittest -v` on Python 3.12.3.
 
 ```text
 ----------------------------------------------------------------------
-Ran 30 tests in 0.021s
+Ran 32 tests in 0.027s
 
 OK (expected failures=2)
 ```

@@ -48,6 +48,7 @@ ALIASES = {
     "returns": "return", "returned": "return", "orders": "order",
     "refunds": "refund", "costs": "cost", "receipts": "receipt",
     "permitted": "allowed", "must": "required", "may": "can", "qualifies": "qualify",
+    "need": "required", "needs": "required", "require": "required", "requires": "required",
     "complimentary": "free",
 }
 NEGATIVE = {"not", "no", "never", "cannot", "without"}
@@ -196,7 +197,9 @@ def detect_contradiction(claim: str, evidence: str) -> str | None:
         return "The claim denies what the policy explicitly allows."
 
     removed = (policy_words - stated) & RESTRICTIONS
-    if removed and stated & UNIVERSAL:
+    waives_req = bool(stated & {"without", "optional", "no", "not", "waived", "regardless"})
+    if removed and ((removed - {"required"} and stated & UNIVERSAL)
+                    or ("required" in removed and waives_req)):
         return f"The claim explicitly removes the condition {min(removed)!r}."
     return None
 
@@ -245,6 +248,9 @@ def verify_claim(claim: str, evidence: list[tuple[str, float]], has_policy: bool
 def check_grounding(reference: str, answer: str, required_facts: Iterable[str] = ()) -> dict:
     """Any two distinct verdicts give MIXED, including SUPPORTED + CONTRADICTED."""
     policy = sentences(reference)
+    punctuated = [s for s in policy if re.search(r'[.!?]["\')\]]*$', s)]
+    if punctuated:
+        policy = punctuated
     claims = [verify_claim(c, retrieve_evidence(c, policy), bool(policy))
               for c in extract_claims(answer)]
     counts = Counter(c["verdict"] for c in claims)

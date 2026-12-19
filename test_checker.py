@@ -328,6 +328,32 @@ class CheckerTests(unittest.TestCase):
         )
         self.assertEqual(report["overall_verdict"], "UNSUPPORTED")
 
+    def test_all_with_need_does_not_falsely_contradict_required(self):
+        # Exact topic match is SUPPORTED; unmentioned subject term stays conservative UNSUPPORTED.
+        self.assertEqual(
+            check_grounding("A valid receipt is required for all returns.",
+                            "All returns need a valid receipt.")["overall_verdict"],
+            "SUPPORTED",
+        )
+        claim = check_grounding("A valid receipt is required.",
+                                "All returns need a valid receipt.")["claims"][0]
+        self.assertNotEqual(claim["verdict"], "CONTRADICTED")
+        self.assertEqual(claim["verdict"], "UNSUPPORTED")
+        self.assertEqual(
+            check_grounding("A valid receipt is required.",
+                            "A valid receipt is optional.")["overall_verdict"],
+            "CONTRADICTED",
+        )
+
+    def test_header_line_ignored_when_policy_has_punctuated_sentences(self):
+        policy = "Acme Store — Return & Shipping Policy\nReturn shipping costs $8."
+        claim = check_grounding(policy, "Return shipping is free.")["claims"][0]
+        self.assertEqual(claim["evidence"], "Return shipping costs $8.")
+        self.assertEqual(claim["verdict"], "CONTRADICTED")
+        unpunctuated = check_grounding("Return shipping costs $8",
+                                       "Return shipping is free.")["claims"][0]
+        self.assertEqual(unpunctuated["verdict"], "CONTRADICTED")
+
 
 if __name__ == "__main__":
     unittest.main()
