@@ -30,8 +30,8 @@ Replace each `<file>` with a path. You can also call `check_grounding(reference,
 
 | Check | Decision |
 | --- | --- |
-| Quantity and unit | Compare numbers with their normalized currency or unit. Exact clock and week durations convert to minutes (`14 days` = `2 weeks`, `24 hours` = `1 day`, `90 minutes` = `1.5 hours`, `7 calendar days` = `1 week`). Business days, months and years stay distinct. Only flag conflicting prices when subject terms match. An unlisted service with a different price is `UNSUPPORTED`. |
-| Polarity | Check whether the answer reverses a permission or requirement, including “without a receipt” when a receipt is required. Common fee-waiver phrases (`no charge`, `no fee`, `free of charge`, `without a fee`) normalize to `free`. |
+| Quantity and unit | Group quantities by dimension (`currency`, `duration`, `storage`, `percent`, `weight`, `count`) so multi-figure sentences compare like-for-like (e.g., `$9` vs `$29` without being confused by `5 GB`). Normalize number words (`zero`–`twenty`), simple ranges (`5 to 7 days`, `5-7 days`), and exact clock/week durations (`14 days` = `2 weeks`, `24 hours` = `1 day`, `90 minutes` = `1.5 hours`, `7 calendar days` = `1 week`). Business days, months and years stay distinct. Only flag conflicting prices when subject terms match; an unlisted service with a different price is `UNSUPPORTED`. |
+| Polarity | Check whether the answer reverses a permission or requirement, including “without a receipt” when a receipt is required. Common fee-waiver phrases (`complimentary`, `no charge`, `no fee`, `free of charge`, `without a fee`) normalize to `free`, and `free` vs. a non-zero monetary amount on the same subject is `CONTRADICTED`. |
 | Scope | Treat “unused” as a requirement in the demo policy. Explicitly removing it gives `CONTRADICTED` (Case 08). Silently omitting it gives `UNSUPPORTED` (Case 09). |
 
 **Separate `OFF_TOPIC` from `UNSUPPORTED`.** When a non-empty policy shares zero subject terms with a claim, the claim is `OFF_TOPIC` (Case 02, Case 06). When subject terms overlap—even weakly, or with ties or omitted conditions—the claim falls back to `UNSUPPORTED`. Support requires at least 0.65 similarity, matched quantities, no new claim terms and no omitted known restrictions. These thresholds are heuristics.
@@ -49,13 +49,13 @@ Replace each `<file>` with a path. You can also call `check_grounding(reference,
 
 The checker gave the correct three-way verdict on **15 of 18 claims** (CSV line 17, *“A courier will phone before arrival.”*, shares no lexical tokens with *“Card delivery takes 4 business days.”*, so it now returns `OFF_TOPIC` instead of `UNSUPPORTED`; before adding `OFF_TOPIC`, the checker scored 16/18). Run `python evaluate.py` to see the confusion matrix and all three disagreements. I selected these cases to probe specific failures, so the results don't estimate accuracy on real customer answers.
 
-The 23 unit tests check all nine overall verdicts, all 11 claim verdicts in order, duration equivalence, fee-waiver paraphrases, `OFF_TOPIC` separation, conflicting conditions, subject confusion and silent omissions. This summary comes from `python -m unittest -v` on Python 3.12.3.
+The 30 unit tests (28 passing plus 2 `@unittest.expectedFailure` limitation tests) check all nine overall verdicts, all 11 claim verdicts in order, multi-figure dimension matching, `free`/`complimentary` vs. paid amounts, number words, ranges, duration equivalence, `OFF_TOPIC` separation, conflicting conditions, subject confusion and silent omissions. This summary comes from `python -m unittest -v` on Python 3.12.3.
 
 ```text
 ----------------------------------------------------------------------
-Ran 23 tests in 0.012s
+Ran 30 tests in 0.021s
 
-OK
+OK (expected failures=2)
 ```
 
 These four case objects are copied verbatim from `python checker.py --demo`.
@@ -178,7 +178,7 @@ These four case objects are copied verbatim from `python checker.py --demo`.
 
 ## 4. Limitations & What I Would Change Next
 
-Two probes outside the nine examples produced false positives. Both answers should be `UNSUPPORTED` on the evidence given.
+Two probes outside the nine examples produced false positives. Both answers should be `UNSUPPORTED` on the evidence given, and both are pinned as `@unittest.expectedFailure` tests in `test_checker.py`.
 
 | Policy | Answer | Actual result | Why it failed |
 | --- | --- | --- | --- |
