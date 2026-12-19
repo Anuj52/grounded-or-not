@@ -92,14 +92,13 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(claim["evidence"], "A valid receipt is required.")
         self.assertEqual(claim["verdict"], "CONTRADICTED")
 
-    def test_empty_answer(self):
+    def test_empty_answer_and_empty_reference(self):
         for answer in ("", "  \n "):
             report = check_grounding(REFERENCE, answer)
             self.assertEqual(report["claims"], [])
             self.assertEqual(report["total_claims"], 0)
             self.assertIsNone(report["overall_verdict"])
 
-    def test_empty_reference(self):
         report = check_grounding("", "Membership is free.")
         self.assertEqual(report["overall_verdict"], "UNSUPPORTED")
         self.assertIsNone(report["claims"][0]["evidence"])
@@ -132,6 +131,12 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(report["missing_required"], [facts[1]])
         with self.assertRaises(ValueError):
             check_grounding(facts[0], facts[0], required_facts=[facts[1]])
+
+    def test_unmentioned_service_price_is_unsupported(self):
+        policy = "Standard postage costs $20."
+        claim = "Express postage costs $40."
+        self.assertIsNone(detect_contradiction(claim, policy))
+        self.assertEqual(check_grounding(policy, claim)["overall_verdict"], "UNSUPPORTED")
 
     def test_weak_or_tied_evidence_is_insufficient(self):
         fact = "Bookings are free."

@@ -96,15 +96,20 @@ def quantities(text: str) -> list[tuple[Decimal, str]]:
 
 def detect_contradiction(claim: str, evidence: str) -> str | None:
     """Explain an explicit conflict with one relevant sentence, if present."""
+    stated, policy_words = words(claim), words(evidence)
+    same_topic = (stated - IGNORE_FOR_RANKING) == (policy_words - IGNORE_FOR_RANKING)
     given, expected = quantities(claim), quantities(evidence)
     if len(given) == len(expected):
         for (value, unit), (target, target_unit) in zip(given, expected):
+            # Compare prices only for the same service.
+            is_price = unit in CURRENCIES.values() or target_unit in CURRENCIES.values()
+            if is_price and not same_topic:
+                continue
             if value != target or (unit and target_unit and unit != target_unit):
                 actual = f"{value} {unit}".strip()
                 policy = f"{target} {target_unit}".strip()
                 return f"The policy states {policy} but the claim states {actual}."
 
-    stated, policy_words = words(claim), words(evidence)
     if bool(stated & NEGATIVE) != bool(policy_words & NEGATIVE):
         if "without" in stated and "required" in policy_words:
             return "The claim waives a requirement in the policy."
@@ -139,7 +144,7 @@ def verify_claim(claim: str, evidence: list[tuple[str, float]]) -> dict:
     if missing:
         return {**result, "reason": f"Omits required condition {min(missing)!r}."}
     if quantities(claim) != quantities(best):
-        return {**result, "reason": "A quantity or unit is missing from one side."}
+        return {**result, "reason": "The policy does not establish this amount for this subject."}
     if score < MIN_SUPPORT or stated - policy_words:
         return {**result, "reason": "The policy does not establish the full claim."}
     return {**result, "verdict": "SUPPORTED", "reason": "The claim matches the cited policy."}
