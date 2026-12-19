@@ -1,0 +1,144 @@
+"""Regression tests for the public API and the example inputs."""
+
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from checker import (
+    check_grounding, demo, detect_contradiction, extract_claims,
+    retrieve_evidence, sentences, verify_claim,
+)
+
+DATA = json.loads(Path(__file__).with_name("examples.json").read_text(encoding="utf-8"))
+REFERENCE = DATA["reference"]
+CASES = {case["id"]: case for case in DATA["cases"]}
+
+
+class CheckerTests(unittest.TestCase):
+    def test_all_nine_examples_and_ordered_claims(self):
+        self.assertEqual(list(CASES), [f"{n:02}" for n in range(1, 10)])
+        for case in DATA["cases"]:
+            with self.subTest(case=case["id"]):
+                self.assertEqual(set(case), {"id", "answer", "expected", "overall"})
+                result = check_grounding(REFERENCE, case["answer"])
+                claims = result["claims"]
+                self.assertEqual(result["overall_verdict"], case["overall"])
+                self.assertEqual([c["verdict"] for c in claims], case["expected"])
+                self.assertEqual(result["total_claims"], len(case["expected"]))
+                for label in ("SUPPORTED", "UNSUPPORTED", "CONTRADICTED"):
+                    self.assertEqual(result[label.lower()], case["expected"].count(label))
+                for c in claims:
+                    self.assertTrue(c["reason"].strip())
+                    if c["verdict"] != "UNSUPPORTED":
+                        self.assertIn(c["evidence"], sentences(REFERENCE))
+
+    def test_demo_works_without_expected_labels(self):
+        inputs = [{"id": c["id"], "answer": c["answer"]} for c in CASES.values()]
+        unlabelled = json.dumps({"reference": REFERENCE, "cases": inputs})
+        baseline = demo()
+        with patch.object(Path, "read_text", return_value=unlabelled):
+            self.assertEqual(demo(), baseline)
+
+    def test_compound_splits_at_three_words_per_side(self):
+        for separator in (", and ", ", but ", ", however ", "; "):
+            with self.subTest(separator=separator):
+                parts = ["Parking is free", "breakfast costs $5."]
+                self.assertEqual(extract_claims(separator.join(parts)), parts)
+
+    def test_noun_phrases_and_short_clauses_stay_intact(self):
+        for text in ("A and B", "Bring A and B to reception.",
+                     "Entry costs $5, and parking too.",
+                     "Entry only, and parking costs $5.",
+                     "Parking is free and breakfast costs $5."):
+            with self.subTest(text=text):
+                self.assertEqual(extract_claims(text), [text])
+
+    def test_currency_and_time_units(self):
+        for policy, answer in (
+            ("A pass costs ₹50.", "A pass costs $50."),
+            ("Approval takes 7 business days.", "Approval takes 7 hours."),
+            ("Approval takes 7 business days.", "Approval takes 7 days."),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(check_grounding(policy, answer)["overall_verdict"], "CONTRADICTED")
+        same = check_grounding("A pass costs ₹50.", "A pass costs INR 50.00.")
+        self.assertEqual(same["overall_verdict"], "SUPPORTED")
+
+    def test_case_07_retrieval_ignores_price_and_currency(self):
+        # Put the distracting price first so a tie broken by input order fails.
+        standard, express = sentences(REFERENCE)[:2]
+        for claim in (CASES["07"]["answer"], "Standard shipping costs $999."):
+            with self.subTest(claim=claim):
+                ranked = retrieve_evidence(claim, [express, standard])
+                self.assertEqual(ranked, [(standard, 1.0), (express, 0.5)])
+                result = verify_claim(claim, ranked)
+                self.assertEqual(result["evidence"], standard)
+                self.assertEqual(result["verdict"], "CONTRADICTED")
+
+    def test_cases_08_and_09_explicit_conflict_vs_omission(self):
+        for key, verdict, detail in (("08", "CONTRADICTED", "removes"),
+                                     ("09", "UNSUPPORTED", "omits")):
+            with self.subTest(case=key):
+                result = check_grounding(REFERENCE, CASES[key]["answer"])["claims"][0]
+                self.assertEqual(result["verdict"], verdict)
+                self.assertEqual(result["evidence"], sentences(REFERENCE)[2])
+                self.assertIn(detail, result["reason"].lower())
+                self.assertIn("unused", result["reason"])
+
+    def test_without_receipt_finds_the_requirement(self):
+        answer = "Returns are accepted without a receipt."
+        claim = check_grounding(REFERENCE, answer)["claims"][0]
+        self.assertEqual(claim["evidence"], "A valid receipt is required.")
+        self.assertEqual(claim["verdict"], "CONTRADICTED")
+
+    def test_empty_answer(self):
+        for answer in ("", "  \n "):
+            report = check_grounding(REFERENCE, answer)
+            self.assertEqual(report["claims"], [])
+            self.assertEqual(report["total_claims"], 0)
+            self.assertIsNone(report["overall_verdict"])
+
+    def test_empty_reference(self):
+        report = check_grounding("", "Membership is free.")
+        self.assertEqual(report["overall_verdict"], "UNSUPPORTED")
+        self.assertIsNone(report["claims"][0]["evidence"])
+
+    def test_whitespace_capitalization_and_punctuation(self):
+        policy = "Parking costs €3. Entry is free."
+        answer = "  PARKING   costs  €3!   enTRy\tis free...  "
+        report = check_grounding(policy, answer)
+        self.assertEqual(report["overall_verdict"], "SUPPORTED")
+        self.assertEqual([c["evidence"] for c in report["claims"]], sentences(policy))
+
+    def test_supported_plus_contradicted_is_mixed(self):
+        report = check_grounding("Entry costs £4. Parking costs £2.",
+                                 "Entry costs £4, but parking costs £8.")
+        self.assertEqual(report["overall_verdict"], "MIXED")
+        self.assertEqual([c["verdict"] for c in report["claims"]], ["SUPPORTED", "CONTRADICTED"])
+
+    def test_contradiction_returns_explanation_or_none(self):
+        fact = "Tours last 2 hours."
+        reason = detect_contradiction("Tours last 3 hours.", fact)
+        self.assertIsInstance(reason, str)
+        self.assertTrue(reason.strip())
+        self.assertIsNone(detect_contradiction(fact, fact))
+        self.assertIsNone(detect_contradiction(CASES["09"]["answer"], sentences(REFERENCE)[2]))
+
+    def test_required_facts_are_reported_separately(self):
+        facts = ["Registration is free.", "A valid badge is required."]
+        report = check_grounding(" ".join(facts), facts[0], required_facts=facts)
+        self.assertEqual(report["overall_verdict"], "SUPPORTED")
+        self.assertEqual(report["missing_required"], [facts[1]])
+        with self.assertRaises(ValueError):
+            check_grounding(facts[0], facts[0], required_facts=[facts[1]])
+
+    def test_weak_or_tied_evidence_is_insufficient(self):
+        fact = "Bookings are free."
+        self.assertEqual(verify_claim(fact, [(fact, 0.3)])["verdict"], "UNSUPPORTED")
+        tied = check_grounding("Day tickets cost £5. Night tickets cost £8.", "Tickets cost £5.")
+        self.assertEqual(tied["overall_verdict"], "UNSUPPORTED")
+
+
+if __name__ == "__main__":
+    unittest.main()
