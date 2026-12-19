@@ -108,7 +108,9 @@ def detect_contradiction(claim: str, evidence: str) -> str | None:
     if bool(stated & NEGATIVE) != bool(policy_words & NEGATIVE):
         if "without" in stated and "required" in policy_words:
             return "The claim waives a requirement in the policy."
-        return "The claim reverses the policy’s positive or negative wording."
+        if policy_words & NEGATIVE:
+            return "The claim affirms what the policy explicitly rules out."
+        return "The claim denies what the policy explicitly allows."
 
     removed = (policy_words - stated) & RESTRICTIONS
     if removed and stated & UNIVERSAL:
@@ -165,23 +167,22 @@ def check_grounding(reference: str, answer: str, required_facts: Iterable[str] =
     return report
 
 
-def demo() -> None:
-    examples = json.loads(Path(__file__).with_name("examples.json").read_text(encoding="utf-8"))
-    print("Policy\n" + examples["reference"])
+def demo() -> dict:
+    """Run the example inputs without consulting their expected results."""
+    source = Path(__file__).with_name("examples.json")
+    examples = json.loads(source.read_text(encoding="utf-8"))
+    reference = examples["reference"]
+    cases = []
     for case in examples["cases"]:
-        report = check_grounding(examples["reference"], case["answer"])
-        print(f"\nCase {case['id']}  {report['overall_verdict']}")
-        for item in report["claims"]:
-            print(f"  [{item['verdict']}] {item['claim']}")
-            if item["evidence"]:
-                print(f"    Policy → {item['evidence']}")
-            print(f"    {item['reason']}")
+        report = check_grounding(reference, case["answer"])
+        cases.append({"id": case["id"], "answer": case["answer"], **report})
+    return {"reference": reference, "cases": cases}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--demo", action="store_true", help="Show the nine example answers")
+    mode.add_argument("--demo", action="store_true", help="Run the examples and print JSON")
     mode.add_argument("--reference", type=Path, help="UTF-8 policy file")
     parser.add_argument("--answer", type=Path, help="UTF-8 answer file")
     parser.add_argument("--require", action="append", default=[], metavar="SENTENCE",
@@ -191,15 +192,15 @@ def main() -> None:
         if args.demo:
             if args.answer or args.require:
                 parser.error("--demo cannot be combined with --answer or --require")
-            demo()
-            return
-        if not args.answer:
-            parser.error("--reference requires --answer")
-        report = check_grounding(
-            args.reference.read_text(encoding="utf-8-sig"),
-            args.answer.read_text(encoding="utf-8-sig"),
-            args.require,
-        )
+            report = demo()
+        else:
+            if not args.answer:
+                parser.error("--reference requires --answer")
+            report = check_grounding(
+                args.reference.read_text(encoding="utf-8-sig"),
+                args.answer.read_text(encoding="utf-8-sig"),
+                args.require,
+            )
         print(json.dumps(report, indent=2, ensure_ascii=False))
     except (OSError, ValueError) as error:
         parser.error(str(error))
